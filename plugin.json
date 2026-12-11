@@ -1,0 +1,32 @@
+{
+  "name": "siyuan-plugin-outline-title-beautify",
+  "version": "1.0.0",
+  "minAppVersion": "3.9.0",
+  "author": "JQKuser",
+  "url": "https://github.com/JQKuser/siyuan-plugin-outline-title-beautify",
+  "displayName": {
+    "default": "Outline Title Beautify",
+    "zh_CN": "大纲标题美化"
+  },
+  "description": {
+    "default": "Beautify outline title text: toggle switch, custom font weight and color, bold h1/h2 only.",
+    "zh_CN": "思源大纲标题美化：支持开关、自定义字重与颜色、只加粗 h1/h2，不改动笔记正文。"
+  },
+  "readme": {
+    "default": "README.md",
+    "zh_CN": "README.zh-CN.md"
+  },
+  "icon": "icon.png",
+  "preview": "preview.png",
+  "keywords": [
+    "大纲",
+    "outline",
+    "标题",
+    "加粗",
+    "美化",
+    "bold"
+  ],
+  "backends": ["all"],
+  "frontends": ["all"],
+  "disabledInPublish": false
+}
