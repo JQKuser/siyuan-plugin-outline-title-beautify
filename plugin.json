@@ -1,6 +1,6 @@
 {
   "name": "siyuan-plugin-outline-title-beautify",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "minAppVersion": "3.9.0",
   "author": "JQKuser",
   "url": "https://github.com/JQKuser/siyuan-plugin-outline-title-beautify",
@@ -9,8 +9,8 @@
     "zh_CN": "标题与大纲美化"
   },
   "description": {
-    "default": "Custom heading font size, color and weight for editor and outline, two exclusive modes (batch outline color / per-level H1-H6), block-tree based numbering shared by editor and outline, plus a top-bar shortcut to the settings panel.",
-    "zh_CN": "自定义正文与侧边大纲标题的字号、颜色、字重；批量模式与层级模式二选一互斥；正文与大纲共用同一份章节序号；顶栏提供设置快捷按钮。"
+    "default": "Make headings yours: set size, color and weight for editor and sidebar outline headings — one style for all, or fine-tune H1–H6 level by level. Auto section numbers (1 / 1.1 / 1.1.1) that always match between editor and outline, plus a top-bar button to open settings.",
+    "zh_CN": "正文和侧边大纲的标题，字号、颜色、粗细都能自己定：可整套统一配色，也可 H1–H6 逐级精调；自动加 1 / 1.1 / 1.1.1 章节序号，正文和大纲始终一致；右上角一键打开设置。"
   },
   "readme": {
     "default": "README.md",

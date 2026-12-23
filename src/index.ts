@@ -20,6 +20,10 @@ const LEGACY_STYLE_ID = "outline-bold-title-style";
 const NUM_ATTR = "data-otb-num";
 const TOPBAR_ID = "outline-title-beautify";
 
+/** 序号刷新的防抖参数：连续触发时按“静默 300ms 后执行”合并，最长等待 1.2s 必执行一次 */
+const NUM_DEBOUNCE_QUIET = 300;
+const NUM_DEBOUNCE_MAX_WAIT = 1200;
+
 /** 顶栏图标：左侧一个 H，右侧三条递减横线，表示“标题层级” */
 const TOPBAR_ICON = '<svg viewBox="0 0 32 32">'
     + '<path d="M6 8h7M9.5 8v16M6 24h7M19 11h7M19 17.5h5.5M19 24h3.5" '
@@ -159,6 +163,10 @@ export default class OutlineTitleBeautify extends Plugin {
 
     private observer: MutationObserver | null = null;
     private numberTimer: number | null = null;
+    /** 本轮防抖第一次被请求的时间，用于最长等待兜底 */
+    private numberPendingSince = 0;
+    /** 每次真正刷新递增，用来丢弃过期（已被更新请求取代）的异步结果 */
+    private numberSeq = 0;
     private retryTimer: number | null = null;
     private applyingNumbers = false;
 
@@ -176,7 +184,7 @@ export default class OutlineTitleBeautify extends Plugin {
 
     onLayoutReady() {
         this.attachObserver();
-        this.scheduleNumbers(120);
+        this.requestNumbers();
         // 顶栏在布局就绪后再兜底注册一次（插件加载早期可能拿不到顶栏容器）
         this.syncTopBar();
     }
@@ -194,6 +202,7 @@ export default class OutlineTitleBeautify extends Plugin {
             window.clearTimeout(this.numberTimer);
             this.numberTimer = null;
         }
+        this.numberPendingSince = 0;
         if (this.retryTimer !== null) {
             window.clearTimeout(this.retryTimer);
             this.retryTimer = null;
@@ -933,7 +942,7 @@ export default class OutlineTitleBeautify extends Plugin {
             this.clearNumbers();
             return;
         }
-        this.scheduleNumbers(80);
+        this.requestNumbers();
     }
 
     private removeStyle() {
@@ -949,14 +958,14 @@ export default class OutlineTitleBeautify extends Plugin {
         if (!this.config.enabled || !this.config.number.enabled) {
             return;
         }
-        this.scheduleNumbers(260);
+        this.requestNumbers();
         // 大纲是异步渲染的，补一次延迟刷新
         if (this.retryTimer !== null) {
             window.clearTimeout(this.retryTimer);
         }
         this.retryTimer = window.setTimeout(() => {
             this.retryTimer = null;
-            this.scheduleNumbers(0);
+            this.requestNumbers();
         }, 900);
     };
 
@@ -979,7 +988,7 @@ export default class OutlineTitleBeautify extends Plugin {
             "unmount",
         ];
         if (commands.indexOf(cmd) >= 0) {
-            this.scheduleNumbers(320);
+            this.requestNumbers();
         }
     };
 
@@ -1005,21 +1014,34 @@ export default class OutlineTitleBeautify extends Plugin {
                 });
             });
             if (needRefresh) {
-                this.scheduleNumbers(320);
+                this.requestNumbers();
             }
         });
         this.observer.observe(document.body, {childList: true, subtree: true});
     }
 
-    private scheduleNumbers(delay: number) {
+    /**
+     * 序号刷新的唯一入口。
+     * 切文档、改配置、内核推送、大纲重渲染都会走到这里，短时间可能连点几十次，
+     * 因此统一做防抖：每次请求把计时器重置为“静默 300ms 后执行”；
+     * 同时记录本轮第一次请求时间，累计超过 1.2s 就立即执行，避免持续触发把它一直往后拖。
+     * 立即性需求（例如刚切完文档）由调用方另设的补刷兜底，不必提高这里的优先级。
+     */
+    private requestNumbers() {
+        const now = Date.now();
+        if (this.numberPendingSince === 0) {
+            this.numberPendingSince = now;
+        }
         if (this.numberTimer !== null) {
             window.clearTimeout(this.numberTimer);
             this.numberTimer = null;
         }
+        const wait = now - this.numberPendingSince >= NUM_DEBOUNCE_MAX_WAIT ? 0 : NUM_DEBOUNCE_QUIET;
         this.numberTimer = window.setTimeout(() => {
             this.numberTimer = null;
+            this.numberPendingSince = 0;
             this.refreshNumbers();
-        }, delay);
+        }, wait);
     }
 
     private refreshNumbers() {
@@ -1027,12 +1049,17 @@ export default class OutlineTitleBeautify extends Plugin {
             this.clearNumbers();
             return;
         }
-        void this.refreshNumbersAsync();
+        // 同一时刻只认最后一次请求的结果，先发的慢请求回来时直接丢弃
+        const seq = ++this.numberSeq;
+        void this.refreshNumbersAsync(seq);
     }
 
-    private async refreshNumbersAsync() {
+    private async refreshNumbersAsync(seq: number) {
         try {
             const map = await this.computeNumbers();
+            if (seq !== this.numberSeq) {
+                return;
+            }
             if (!this.config.enabled || !this.config.number.enabled) {
                 this.clearNumbers();
                 return;
