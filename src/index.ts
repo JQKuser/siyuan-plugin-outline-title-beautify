@@ -42,10 +42,13 @@ const PANEL_CSS = `
 .otb-mode--on { border-color: var(--b3-theme-primary); color: var(--b3-theme-primary);
   background: var(--b3-theme-primary-lightest, rgba(53, 117, 240, .08)); }
 .otb-hint { margin: 2px 0 5px; font-size: 11px; line-height: 1.55; opacity: .65; }
-.otb-subtitle { margin: 8px 0 2px; font-size: 11px; opacity: .65; }
 .otb-level { flex: 0 0 28px; font-size: 12px; }
 .otb-name { flex: 0 0 auto; font-size: 12px; }
 .otb-field { width: 66px; min-width: 66px; height: 26px; padding: 0 6px; font-size: 12px; }
+.otb-head { padding: 0 0 1px; font-size: 11px; opacity: .55; }
+.otb-head .otb-col { flex: 0 0 66px; }
+.otb-head .otb-col--color { flex: 0 0 38px; }
+.otb-head .otb-col--weight { flex: 0 0 auto; margin-right: 34px; }
 .otb-weight { height: 26px; padding: 0 4px; font-size: 12px; }
 .otb-color { width: 38px; height: 26px; padding: 0 2px; border: 1px solid var(--b3-border-color);
   border-radius: 4px; background: transparent; cursor: pointer; }
@@ -56,8 +59,10 @@ const PANEL_CSS = `
 `;
 
 interface IHeadingStyle {
-    /** 字号，可填 24 / 24px；留空表示跟随主题 */
+    /** 正文中标题的字号，可填 24 / 24px；留空表示跟随主题 */
     size: string;
+    /** 侧边大纲标题的字号；留空表示跟随主题 */
+    outlineSize: string;
     /** 颜色 #rrggbb；留空表示跟随主题 */
     color: string;
     /** 字重 400~800；留空表示跟随主题 */
@@ -73,10 +78,21 @@ interface INumberConfig {
     position: "before" | "after";
     /** 层级分隔符 */
     separator: string;
-    /** 序号颜色，留空跟随标题颜色 */
+    /** 正文区域序号的颜色，留空跟随正文标题颜色 */
     color: string;
-    /** 序号字号，留空跟随标题字号 */
+    /** 正文区域序号的字号，留空跟随正文标题字号 */
     size: string;
+    /** 大纲区域序号的颜色，留空跟随大纲标题颜色 */
+    outlineColor: string;
+    /** 大纲区域序号的字号，留空跟随大纲标题字号 */
+    outlineSize: string;
+}
+
+/** 字体设置：暂时停用（面板未开放），保留字段以便以后按需恢复 */
+interface IFontConfig {
+    bodyFamily: string;
+    bodySize: string;
+    headingFamily: string;
 }
 
 interface IOutlineGlobalConfig {
@@ -92,16 +108,16 @@ interface IPluginConfig {
     enabled: boolean;
     /** batch = 批量模式（大纲全局单色）；level = 单独层级模式（H1–H6），两者互斥 */
     mode: TMode;
-    syncStyle: boolean;
+    /** 一套配置：颜色、字重正文与大纲共用；字号分 size（正文标题）与 outlineSize（大纲） */
     body: TStyleSet;
-    outline: TStyleSet;
     outlineGlobal: IOutlineGlobalConfig;
+    font: IFontConfig;
     number: INumberConfig;
     /** 顶栏快捷按钮 */
     topBar: boolean;
 }
 
-const emptyStyle = (): IHeadingStyle => ({size: "", color: "", weight: ""});
+const emptyStyle = (): IHeadingStyle => ({size: "", outlineSize: "", color: "", weight: ""});
 
 const emptySet = (): TStyleSet => ({
     h1: emptyStyle(),
@@ -115,14 +131,17 @@ const emptySet = (): TStyleSet => ({
 const DEFAULT_CONFIG: IPluginConfig = {
     enabled: true,
     mode: "level",
-    syncStyle: true,
     body: emptySet(),
-    outline: emptySet(),
     outlineGlobal: {
         enabled: false,
         onlyH12: false,
         weight: "",
         color: "#d23f31",
+    },
+    font: {
+        bodyFamily: "",
+        bodySize: "",
+        headingFamily: "",
     },
     number: {
         enabled: false,
@@ -130,19 +149,52 @@ const DEFAULT_CONFIG: IPluginConfig = {
         separator: ".",
         color: "",
         size: "",
+        outlineColor: "",
+        outlineSize: "",
     },
     topBar: true,
 };
 
 const cloneConfig = (config: IPluginConfig): IPluginConfig => JSON.parse(JSON.stringify(config)) as IPluginConfig;
 
-/** 纯数字自动补 px，其余（em、rem、%、pt 等）原样使用 */
+/** 字号输入清洗：只保留数字和一个小数点（如 22、18.5），过滤掉字母、单位、空格和多余符号 */
+const onlySizeDigits = (value: any): string => {
+    const text = typeof value === "string" ? value.trim() : "";
+    let out = "";
+    let hasDot = false;
+    for (const ch of text) {
+        if (ch >= "0" && ch <= "9") {
+            out += ch;
+        } else if (ch === "." && !hasDot) {
+            hasDot = true;
+            out += ch;
+        }
+    }
+    if (!out) {
+        return "";
+    }
+    if (out.startsWith(".")) {
+        out = `0${out}`;
+    }
+    out = out.replace(/^0+(?=\d)/, "");
+    out = out.slice(0, 5).replace(/\.$/, "");
+    // 0 和只有小数点这类值会让标题直接消失，按“留空”处理
+    return out === "0" ? "" : out;
+};
+
+/** 纯数字自动补 px；常见的尺寸单位原样使用；其它脏数据一律丢弃，避免写进样式表 */
 const normalizeSize = (value: string): string => {
     const text = (value ?? "").trim();
     if (!text) {
         return "";
     }
-    return /^\d+(\.\d+)?$/.test(text) ? `${text}px` : text;
+    if (/^\d+(\.\d+)?$/.test(text)) {
+        return `${text}px`;
+    }
+    if (/^\d+(\.\d+)?(px|em|rem|pt|%|vh|vw)$/i.test(text)) {
+        return text;
+    }
+    return "";
 };
 
 export default class OutlineTitleBeautify extends Plugin {
@@ -156,8 +208,6 @@ export default class OutlineTitleBeautify extends Plugin {
     private modeRadios: Array<{ value: TMode; el: HTMLElement; input: HTMLInputElement }> = [];
     private batchBlockEl: HTMLElement | null = null;
     private levelBlockEl: HTMLElement | null = null;
-    private syncHintEl: HTMLElement | null = null;
-    private outlineBlockEl: HTMLElement | null = null;
     private numberBlockEl: HTMLElement | null = null;
     private topBarBtn: HTMLElement | null = null;
 
@@ -238,13 +288,12 @@ export default class OutlineTitleBeautify extends Plugin {
     private assignConfig(next: IPluginConfig) {
         this.config.enabled = next.enabled;
         this.config.mode = next.mode;
-        this.config.syncStyle = next.syncStyle;
         this.config.topBar = next.topBar;
         LEVELS.forEach((level) => {
             Object.assign(this.config.body[level], next.body[level]);
-            Object.assign(this.config.outline[level], next.outline[level]);
         });
         Object.assign(this.config.outlineGlobal, next.outlineGlobal);
+        Object.assign(this.config.font, next.font);
         Object.assign(this.config.number, next.number);
     }
 
@@ -257,13 +306,38 @@ export default class OutlineTitleBeautify extends Plugin {
         const config: IPluginConfig = {
             enabled: typeof saved.enabled === "boolean" ? saved.enabled : base.enabled,
             mode: saved.mode === "batch" || saved.mode === "level" ? saved.mode : base.mode,
-            syncStyle: typeof saved.syncStyle === "boolean" ? saved.syncStyle : base.syncStyle,
             body: this.normalizeSet(saved.body, base.body),
-            outline: this.normalizeSet(saved.outline, base.outline),
             outlineGlobal: {...base.outlineGlobal, ...(saved.outlineGlobal ?? {})},
+            font: {...base.font, ...(saved.font ?? {})},
             number: {...base.number, ...(saved.number ?? {})},
             topBar: typeof saved.topBar === "boolean" ? saved.topBar : base.topBar,
         };
+
+        // v1.3.x 及更早是“正文 / 大纲两套配置 + 同步开关”，现在合并成一套：
+        // 颜色、字重共用，字号拆成“正文标题字号 size”和“大纲字号 outlineSize”。
+        // 旧配置搬过来时按当时实际生效的样子还原，避免升级后大纲字号突然掉回主题默认。
+        if (saved.outline || saved.syncStyle !== undefined) {
+            const legacySync = saved.syncStyle !== false;
+            LEVELS.forEach((level) => {
+                const style = config.body[level];
+                if (style.outlineSize) {
+                    return;
+                }
+                if (!legacySync) {
+                    const legacySize = saved.outline?.[level]?.size;
+                    style.outlineSize = typeof legacySize === "string" ? legacySize : "";
+                    return;
+                }
+                style.outlineSize = style.size;
+            });
+        }
+
+        // v1.3.x 的序号只有一套颜色/字号，现在按区域拆成两套；旧值同时写进两边，升级后视觉不变
+        if (saved.number && typeof saved.number === "object"
+            && saved.number.outlineColor === undefined && saved.number.outlineSize === undefined) {
+            config.number.outlineColor = config.number.color;
+            config.number.outlineSize = config.number.size;
+        }
 
         // v1.0.x 旧配置迁移：onlyH12 / customColor / weight / color
         // 旧版本的 enabled 是“大纲加粗”开关，映射到大纲全局单色的开关，而不是插件总开关
@@ -295,6 +369,7 @@ export default class OutlineTitleBeautify extends Plugin {
             if (style && typeof style === "object") {
                 result[level] = {
                     size: typeof style.size === "string" ? style.size : "",
+                    outlineSize: typeof style.outlineSize === "string" ? style.outlineSize : "",
                     color: typeof style.color === "string" ? style.color : "",
                     weight: typeof style.weight === "string" ? style.weight : "",
                 };
@@ -354,36 +429,51 @@ export default class OutlineTitleBeautify extends Plugin {
         return select;
     }
 
-    private buildSizeInput(style: {size: string}): HTMLInputElement {
+    /**
+     * 字号输入框：只收数字（可带一位小数点），单位固定 px，避免用户填出 22px / 1.2em / abc 这类乱七八糟的值。
+     * 输入时即时过滤，粘贴、输入法、拖拽进来都一样会被清洗。
+     */
+    private buildSizeInput(style: any, key = "size", placeholder = "字号"): HTMLInputElement {
         const input = document.createElement("input");
         input.type = "text";
+        input.inputMode = "decimal";
+        input.autocomplete = "off";
         input.className = "b3-text-field otb-field";
-        input.placeholder = "字号";
-        input.title = "填字号，例如 22 或 22px，也支持 1.2em；留空表示跟随主题";
-        input.value = style.size;
-        input.addEventListener("change", () => {
-            style.size = input.value.trim();
-            void this.persist();
-        });
+        input.placeholder = placeholder;
+        input.title = "只填数字，单位是 px，例如 22；留空表示跟随主题";
+        input.value = onlySizeDigits(style[key]);
+        input.maxLength = 5;
+        const cleanup = (persist: boolean) => {
+            const next = onlySizeDigits(input.value);
+            if (input.value !== next) {
+                input.value = next;
+            }
+            style[key] = next;
+            if (persist) {
+                void this.persist();
+            }
+        };
+        input.addEventListener("input", () => cleanup(false));
+        input.addEventListener("change", () => cleanup(true));
         this.refreshers.push(() => {
-            input.value = style.size;
+            input.value = onlySizeDigits(style[key]);
         });
         return input;
     }
 
-    private buildColorInput(style: {color: string}, fallback = "#d23f31"): HTMLInputElement {
+    private buildColorInput(style: any, fallback = "#d23f31", key = "color"): HTMLInputElement {
         const input = document.createElement("input");
         input.type = "color";
         input.className = "otb-color";
-        input.value = style.color || fallback;
+        input.value = style[key] || fallback;
         input.title = "点击选择颜色；点“默认”恢复跟随主题";
         const sync = () => {
-            input.value = style.color || fallback;
-            input.classList.toggle("otb-color--unset", !style.color);
+            input.value = style[key] || fallback;
+            input.classList.toggle("otb-color--unset", !style[key]);
         };
         sync();
         input.addEventListener("input", () => {
-            style.color = input.value;
+            style[key] = input.value;
             input.classList.remove("otb-color--unset");
             void this.persist();
         });
@@ -406,7 +496,7 @@ export default class OutlineTitleBeautify extends Plugin {
         return button;
     }
 
-    /** 一行标题配置：H1 | 字号 | 颜色 | 字重 | 默认 */
+    /** 一行标题配置：H1 | 正文区域字号 | 大纲区域字号 | 颜色 | 字重 | 默认 */
     private buildLevelLine(level: TLevel, style: IHeadingStyle): HTMLElement {
         const line = document.createElement("div");
         line.className = "otb-line";
@@ -417,19 +507,32 @@ export default class OutlineTitleBeautify extends Plugin {
 
         line.append(
             label,
-            this.buildSizeInput(style),
+            this.buildSizeInput(style, "size", "正文区域"),
+            this.buildSizeInput(style, "outlineSize", "大纲区域"),
             this.buildColorInput(style),
             this.buildWeightSelect(style),
-            this.buildClearButton(style, "清空本级的字号、颜色、字重，恢复跟随主题", ["size", "color", "weight"]),
+            this.buildClearButton(style, "清空本级的字号、颜色、字重，恢复跟随主题", ["size", "outlineSize", "color", "weight"]),
         );
         return line;
     }
 
-    private buildSubTitle(text: string): HTMLElement {
-        const element = document.createElement("div");
-        element.className = "otb-subtitle";
-        element.textContent = text;
-        return element;
+    /** 表头：说明两个字号输入框分别对应正文区域和大纲区域 */
+    private buildLevelHeader(): HTMLElement {
+        const head = document.createElement("div");
+        head.className = "otb-line otb-head";
+        [
+            ["", "otb-level"],
+            ["正文区域", "otb-col"],
+            ["大纲区域", "otb-col"],
+            ["颜色", "otb-col otb-col--color"],
+            ["字重", "otb-col otb-col--weight"],
+        ].forEach(([text, cls]) => {
+            const cell = document.createElement("span");
+            cell.className = cls;
+            cell.textContent = text;
+            head.appendChild(cell);
+        });
+        return head;
     }
 
     private buildHint(text: string): HTMLElement {
@@ -561,28 +664,21 @@ export default class OutlineTitleBeautify extends Plugin {
         return label;
     }
 
-    /** 单独层级模式：同步时一套，关闭同步时正文、大纲各一套 */
+    /** 单独层级模式：每级一行，「正文区域」和「大纲区域」的字号分开填，颜色与字重两边共用 */
     private buildLevelBlock(): HTMLElement {
         const block = document.createElement("div");
 
-        this.syncHintEl = this.buildHint("同步生效：以下设置同时作用于正文标题与侧边大纲标题。字号留空表示跟随主题。");
-        block.appendChild(this.syncHintEl);
+        block.appendChild(this.buildHint("每一级两列：「正文区域」管正文里这一级的标题，「大纲区域」管侧边大纲里这一级的条目，各调各的。"
+            + "字号只填数字，单位是 px（例如 22）。颜色和字重两边共用，保证正文与大纲看起来一致；任意一项留空即跟随主题。"));
         block.appendChild(this.buildHint("字重就是粗细，400 常规、500 中等、600 半粗、700 粗体、800 特粗。"
             + "它依赖当前字体本身：很多字体只做了 400 和 700，选 500 / 600 / 800 会被系统就近替换，看起来就没变化。"));
 
-        const bodyBlock = document.createElement("div");
+        const levels = document.createElement("div");
+        levels.appendChild(this.buildLevelHeader());
         LEVELS.forEach((level) => {
-            bodyBlock.append(this.buildLevelLine(level, this.config.body[level]));
+            levels.append(this.buildLevelLine(level, this.config.body[level]));
         });
-        block.appendChild(bodyBlock);
-
-        const outlineBlock = document.createElement("div");
-        outlineBlock.append(this.buildSubTitle("侧边大纲标题样式"));
-        LEVELS.forEach((level) => {
-            outlineBlock.append(this.buildLevelLine(level, this.config.outline[level]));
-        });
-        this.outlineBlockEl = outlineBlock;
-        block.appendChild(outlineBlock);
+        block.appendChild(levels);
 
         this.levelBlockEl = block;
         return block;
@@ -605,15 +701,22 @@ export default class OutlineTitleBeautify extends Plugin {
         const line2 = document.createElement("div");
         line2.className = "otb-line";
         line2.append(
-            this.buildLabel("颜色"),
+            this.buildLabel("正文区域"),
             this.buildColorInput(this.config.number, "#8b9099"),
-            this.buildClearButton(this.config.number, "清空序号颜色，跟随标题颜色", ["color"]),
-            this.buildLabel("字号"),
-            this.buildSizeInput(this.config.number),
-            this.buildClearButton(this.config.number, "清空序号字号，跟随标题字号", ["size"]),
+            this.buildSizeInput(this.config.number, "size", "字号"),
+            this.buildClearButton(this.config.number, "清空正文序号的样式，跟随标题", ["color", "size"]),
         );
 
-        container.append(line1, line2);
+        const line3 = document.createElement("div");
+        line3.className = "otb-line";
+        line3.append(
+            this.buildLabel("大纲区域"),
+            this.buildColorInput(this.config.number, "#8b9099", "outlineColor"),
+            this.buildSizeInput(this.config.number, "outlineSize", "字号"),
+            this.buildClearButton(this.config.number, "清空大纲序号的样式，跟随标题", ["outlineColor", "outlineSize"]),
+        );
+
+        container.append(line1, line2, line3);
         this.numberBlockEl = container;
         return container;
     }
@@ -625,8 +728,6 @@ export default class OutlineTitleBeautify extends Plugin {
         this.modeRadios = [];
         this.batchBlockEl = null;
         this.levelBlockEl = null;
-        this.syncHintEl = null;
-        this.outlineBlockEl = null;
         this.numberBlockEl = null;
 
         this.setting = new Setting({});
@@ -680,6 +781,7 @@ export default class OutlineTitleBeautify extends Plugin {
             numHead,
             this.buildNumberContainer(),
             this.buildHint("按标题嵌套层级生成 1 / 1.1 / 1.1.1；正文与侧边大纲共用同一份编号，因此两边必然一致。"
+                + "序号的颜色和字号分「正文区域」「大纲区域」两套，留空时各自跟随对应标题的颜色和字号。"
                 + "若主题（例如 SiYuanSimpleTheme）自带标题编号，会出现两套序号叠加，请先关闭主题自带编号。"),
         );
         addItem({
@@ -727,7 +829,6 @@ export default class OutlineTitleBeautify extends Plugin {
     /** 按互斥模式与开关状态切换自建容器的可编辑性/显隐，无需重建面板 */
     private applyVisibility() {
         const batch = this.config.mode === "batch";
-        const sync = this.config.syncStyle;
         const numberOn = this.config.enabled && this.config.number.enabled;
 
         this.modeRadios.forEach(({value, el, input}) => {
@@ -742,12 +843,6 @@ export default class OutlineTitleBeautify extends Plugin {
         if (this.levelBlockEl) {
             // 互斥时只降透明度并锁死交互，保留内容方便对照
             this.levelBlockEl.classList.toggle("otb-off", batch);
-        }
-        if (this.syncHintEl) {
-            this.syncHintEl.style.display = sync ? "" : "none";
-        }
-        if (this.outlineBlockEl) {
-            this.outlineBlockEl.style.display = sync ? "none" : "";
         }
         if (this.numberBlockEl) {
             this.numberBlockEl.style.display = numberOn ? "" : "none";
@@ -834,9 +929,8 @@ export default class OutlineTitleBeautify extends Plugin {
             // 批量模式：只作用于侧边大纲，不碰正文
             parts.push(this.buildOutlineGlobalRules());
         } else {
-            const outlineSet = this.config.syncStyle ? this.config.body : this.config.outline;
             parts.push(this.buildHeadingRules(this.config.body, "body"));
-            parts.push(this.buildHeadingRules(outlineSet, "outline"));
+            parts.push(this.buildHeadingRules(this.config.body, "outline"));
         }
         parts.push(this.buildNumberRules());
         return parts.filter(Boolean).join("\n\n");
@@ -853,7 +947,8 @@ export default class OutlineTitleBeautify extends Plugin {
             if (style.color) {
                 declarations.push(`color: ${style.color} !important;`);
             }
-            const size = normalizeSize(style.size);
+            // 字号分两处：正文标题用 size，侧边大纲用 outlineSize，各自独立
+            const size = normalizeSize(target === "body" ? style.size : style.outlineSize);
             if (size) {
                 declarations.push(`font-size: ${size} !important;`);
             }
@@ -912,21 +1007,34 @@ export default class OutlineTitleBeautify extends Plugin {
             return "";
         }
         const pseudo = number.position === "after" ? "::after" : "::before";
-        const declarations = [`content: attr(${NUM_ATTR}) "\\00a0";`];
+        const content = `content: attr(${NUM_ATTR}) "\\00a0";`;
+
+        // 正文区域、大纲区域各自一套颜色/字号，留空即跟随同级标题
+        const bodyDeclarations: string[] = [content];
         if (number.color) {
-            declarations.push(`color: ${number.color} !important;`);
+            bodyDeclarations.push(`color: ${number.color} !important;`);
         }
-        const size = normalizeSize(number.size);
-        if (size) {
-            declarations.push(`font-size: ${size} !important;`);
+        const bodySize = normalizeSize(number.size);
+        if (bodySize) {
+            bodyDeclarations.push(`font-size: ${bodySize} !important;`);
         }
+
+        const outlineDeclarations: string[] = [content];
+        if (number.outlineColor) {
+            outlineDeclarations.push(`color: ${number.outlineColor} !important;`);
+        }
+        const outlineSize = normalizeSize(number.outlineSize);
+        if (outlineSize) {
+            outlineDeclarations.push(`font-size: ${outlineSize} !important;`);
+        }
+
         const bodySelector = `div.protyle-wysiwyg div[data-type="NodeHeading"] > [contenteditable][${NUM_ATTR}]${pseudo}`;
         const outlineSelector = [
             `#sidebar [data-type="sidebar-outline"] .b3-list-item__text[${NUM_ATTR}]${pseudo}`,
             `.sy__outline .b3-list-item__text[${NUM_ATTR}]${pseudo}`,
         ].join(",\n");
-        return `${bodySelector} {\n  ${declarations.join("\n  ")}\n}\n\n`
-            + `${outlineSelector} {\n  ${declarations.join("\n  ")}\n}`;
+        return `${bodySelector} {\n  ${bodyDeclarations.join("\n  ")}\n}\n\n`
+            + `${outlineSelector} {\n  ${outlineDeclarations.join("\n  ")}\n}`;
     }
 
     private applyStyle() {
@@ -1078,8 +1186,9 @@ export default class OutlineTitleBeautify extends Plugin {
      */
     private async computeNumbers(): Promise<Map<string, string>> {
         const separator = this.config.number.separator || ".";
-        const entries: Array<{id: string; level: number}> = [];
+        const map = new Map<string, string>();
         const docIds = this.collectDocIds();
+        let apiUsed = false;
 
         for (const docId of docIds) {
             try {
@@ -1087,14 +1196,25 @@ export default class OutlineTitleBeautify extends Plugin {
                 if (response?.code !== 0 || !Array.isArray(response.data) || response.data.length === 0) {
                     continue;
                 }
+                const entries: Array<{id: string; level: number}> = [];
                 this.collectOutlineEntries(response.data, entries);
+                if (entries.length === 0) {
+                    continue;
+                }
+                apiUsed = true;
+                // 关键：每篇文档各自从 1 开始编号。
+                // 思源会把多个标签页的编辑器同时留在 DOM 里，把它们的标题混进同一个序列编号，
+                // 就会出现“当前文档的序号接着别的文档往下数”的问题。
+                this.numberEntries(entries, separator).forEach((value, id) => {
+                    map.set(id, value);
+                });
             } catch (error) {
                 console.warn("outline-title-beautify: 获取文档大纲失败", docId, error);
             }
         }
 
-        if (entries.length > 0) {
-            return this.numberEntries(entries, separator);
+        if (apiUsed) {
+            return map;
         }
         // 接口不可用时退回 DOM 计算（至少当前可见部分正确）
         return this.computeNumbersFromDom();
@@ -1158,7 +1278,7 @@ export default class OutlineTitleBeautify extends Plugin {
         return Math.min(Math.max(depth, 1), 6);
     }
 
-    /** 用标题级别栈把级别换算成实际嵌套深度，生成 1 / 1.1 / 1.1.1 */
+    /** 用标题级别栈把级别换算成实际嵌套深度，生成 1 / 1.1 / 1.1.1（每次调用都从 1 开始，不跨文档累加） */
     private numberEntries(entries: Array<{id: string; level: number}>, separator: string): Map<string, string> {
         const map = new Map<string, string>();
         const counters = [0, 0, 0, 0, 0, 0, 0];

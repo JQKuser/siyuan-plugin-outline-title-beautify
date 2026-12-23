@@ -11,17 +11,21 @@ It only changes how things look — it never modifies your notes, block data or 
 A radio group at the top of the settings panel picks the active mode; the other one is dimmed and locked.
 
 - **Batch mode (global outline color)** — one color and weight for the whole outline, optionally limited to H1/H2. This mode never touches editor headings.
-- **Per-level mode (H1–H6)** — font size, color and weight for each heading level.
-  - **Sync**: when on, the editor and the outline share one configuration, so they always match; when off, you can configure each of them separately.
+- **Per-level mode (H1–H6)** — one row per level, with **two size fields**:
+  - **Editor area** changes only that level's heading size inside the document;
+  - **Outline area** changes only that level's entry size in the outline panel.
+  - Color and weight are single per level and shared by the editor and the outline, so the color always matches; only the size can differ.
 - **Empty means inherit** — any field you leave blank is simply not overridden, so your theme's own styling stays intact.
 - Highest priority, keeps working after you switch themes.
 
 ### 2. Section numbers (separate switch)
 
 - Numbers follow the real heading nesting: H1 gives 1, 2, 3; the level below gives 1.1, 1.2; then 1.1.1.
+- **Every document starts again from 1** instead of continuing from another document (SiYuan keeps the editors of several tabs in the page at once).
 - **The editor and the outline share one numbering result**, so long documents never show mismatched numbers between the two.
 - Long documents load progressively while scrolling; the plugin reads the whole document outline, so parts you have not scrolled to are numbered correctly too.
-- Options: number before or after the heading text, level separator (`.` for 1.1, `-` for 1-1), number color, number font size.
+- Options: number before or after the heading text, level separator (`.` for 1.1, `-` for 1-1).
+- The number color and size are split into "editor area" and "outline area" as well; leave them empty to follow the matching heading.
 - Numbers are display-only: nothing is written into your note, and copying or exporting is unaffected.
 
 ### 3. Top-bar shortcut
