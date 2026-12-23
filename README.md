@@ -1,41 +1,68 @@
-# Outline Title Beautify
+# Heading & Outline Beautify
 
-A SiYuan plugin that makes the heading text in the **outline panel** stand out. It only changes the display style — it never modifies note content, blocks or Markdown.
+A SiYuan plugin that styles **headings in the editor** and **items in the outline panel**, and can add `1 / 1.1 / 1.1.1` section numbers that always stay in sync between the two.
+
+It only changes how things look — it never modifies your notes, block data or Markdown source.
 
 ## Features
 
-- **Master switch**: turn the effect on/off at any time
-- **Bold h1/h2 only**: limit the effect to first- and second-level headings
-- **Custom font weight**: 400 / 500 / 600 / 700 / 800
-- **Custom color**: pick a text color, or inherit the current theme color
+### 1. Heading style — two exclusive modes
 
-All settings apply immediately and are persisted between sessions.
+A radio group at the top of the settings panel picks the active mode; the other one is dimmed and locked.
+
+- **Batch mode (global outline color)** — one color and weight for the whole outline, optionally limited to H1/H2. This mode never touches editor headings.
+- **Per-level mode (H1–H6)** — font size, color and weight for each heading level.
+  - **Sync**: when on, the editor and the outline share one configuration, so they always match; when off, you can configure each of them separately.
+- **Empty means inherit** — any field you leave blank is simply not overridden, so your theme's own styling stays intact.
+- Highest priority, keeps working after you switch themes.
+
+### 2. Section numbers (separate switch)
+
+- Numbers follow the real heading nesting: H1 gives 1, 2, 3; the level below gives 1.1, 1.2; then 1.1.1.
+- **The editor and the outline share one numbering result**, so long documents never show mismatched numbers between the two.
+- Long documents load progressively while scrolling; the plugin reads the whole document outline, so parts you have not scrolled to are numbered correctly too.
+- Options: number before or after the heading text, level separator (`.` for 1.1, `-` for 1-1), number color, number font size.
+- Numbers are display-only: nothing is written into your note, and copying or exporting is unaffected.
+
+### 3. Top-bar shortcut
+
+- Adds a button in the top-right corner that **opens this plugin's settings directly**, no need to dig through Settings → Plugins.
+- Right-click it for: open settings / temporarily disable styles / reset all settings.
+- The icon dims when the master switch is off.
+- Not shown on mobile or in SiYuan's standalone settings window.
+
+### 4. Misc
+
+- Master switch restores the theme's original look in one click.
+- One-click reset of all settings.
+- Changes apply immediately and persist across restarts.
 
 ## Usage
 
-1. SiYuan → Settings → Marketplace → Plugins, search "Outline Title Beautify", install and enable;
+1. Install and enable the plugin;
 2. Open a document with headings and show the outline panel;
-3. Settings → Plugins → Outline Title Beautify → gear icon to adjust the options.
+3. Click the top-bar button (or Settings → Plugins → Heading & Outline Beautify → gear);
+4. Pick a mode, adjust size / color / weight, then enable "Section numbers" if you want numbering.
 
-## Screenshots
+## FAQ
 
-Before:
+**Q: I picked weight 500 / 600 / 800 but nothing changed.**
+Font weight depends on the font you are using. Many fonts only ship 400 regular and 700 bold, so 500 / 600 / 800 are substituted with the nearest available weight and look identical. Try a font with more weights (e.g. Source Han Sans, Inter) to see the difference.
 
-![before](./assets/before.png)
+**Q: I enabled numbering and now see two sets of numbers.**
+Some themes (e.g. SiYuanSimpleTheme) number headings themselves. Turn the theme's own numbering off first. This plugin never edits theme files or other plugins.
 
-After:
+**Q: The top-bar button disappeared.**
+Check whether the "Top-bar shortcut" switch is off; it also never appears on mobile or in the standalone settings window.
 
-![after](./assets/after.png)
-
-Settings panel:
-
-![settings](./assets/setting.png)
+**Q: Font size changes have no effect.**
+Make sure you are in the right mode (batch mode only affects the outline), and check whether that field is left empty — empty means inherit from the theme.
 
 ## Compatibility
 
-The plugin works by overriding the CSS of the outline panel and relies on SiYuan internal class names (`.sy__outline`, `.b3-list-item`, `.b3-list-item__text`, `data-subtype`). A future SiYuan release may change this structure; update the plugin in that case.
+The plugin relies on SiYuan's UI structure; a future major release may require a plugin update. Developed and tested on SiYuan v3.9.0.
 
-Developed and tested on SiYuan **v3.9.0**.
+Implementation is deliberately small: the plugin injects a style sheet and tags headings and outline items with their numbers. It does not modify your notes, themes or other plugins.
 
 ## License
 

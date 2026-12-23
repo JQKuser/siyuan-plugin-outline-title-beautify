@@ -1,7 +1,7 @@
 {
   "name": "siyuan-plugin-outline-title-beautify",
-  "version": "1.0.0",
-  "description": "SiYuan plugin: beautify outline title text with toggle, font weight and color options",
+  "version": "1.3.0",
+  "description": "SiYuan plugin: custom heading size, color and weight for editor and outline, plus synced section numbering",
   "scripts": {
     "dev": "run-p dev:kernel dev:app",
     "dev:app": "webpack --config webpack.config.js --mode development",
