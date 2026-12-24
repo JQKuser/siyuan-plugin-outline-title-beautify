@@ -18,6 +18,8 @@ const STORAGE_NAME = "settings.json";
 const STYLE_ID = "outline-title-beautify-style";
 const LEGACY_STYLE_ID = "outline-bold-title-style";
 const NUM_ATTR = "data-otb-num";
+const LVL_ATTR = "data-otb-lv";
+const LVL_CLASS = "otb-lv-tag";
 const TOPBAR_ID = "outline-title-beautify";
 
 /** 序号刷新的防抖参数：连续触发时按“静默 300ms 后执行”合并，最长等待 1.2s 必执行一次 */
@@ -55,6 +57,7 @@ const PANEL_CSS = `
 .otb-color--unset { opacity: .45; }
 .otb-clear { min-height: 24px; padding: 0 6px; font-size: 12px; line-height: 24px; }
 .otb-off { opacity: .32; filter: saturate(.3); pointer-events: none; }
+.otb-inline { display: flex; align-items: center; gap: 6px; }
 .otb-tb-off { opacity: .45; }
 `;
 
@@ -113,6 +116,8 @@ interface IPluginConfig {
     outlineGlobal: IOutlineGlobalConfig;
     font: IFontConfig;
     number: INumberConfig;
+    /** 正文标题前标出 [H1]–[H6] 级别（仅正文区域，不改原文） */
+    levelTag: boolean;
     /** 顶栏快捷按钮 */
     topBar: boolean;
 }
@@ -152,6 +157,7 @@ const DEFAULT_CONFIG: IPluginConfig = {
         outlineColor: "",
         outlineSize: "",
     },
+    levelTag: false,
     topBar: true,
 };
 
@@ -260,6 +266,7 @@ export default class OutlineTitleBeautify extends Plugin {
 
         this.destroyTopBar();
         this.clearNumbers();
+        this.clearLevelTags();
         this.removeStyle();
     }
 
@@ -295,6 +302,7 @@ export default class OutlineTitleBeautify extends Plugin {
         Object.assign(this.config.outlineGlobal, next.outlineGlobal);
         Object.assign(this.config.font, next.font);
         Object.assign(this.config.number, next.number);
+        this.config.levelTag = next.levelTag;
     }
 
     private normalizeConfig(saved: any): IPluginConfig {
@@ -310,6 +318,7 @@ export default class OutlineTitleBeautify extends Plugin {
             outlineGlobal: {...base.outlineGlobal, ...(saved.outlineGlobal ?? {})},
             font: {...base.font, ...(saved.font ?? {})},
             number: {...base.number, ...(saved.number ?? {})},
+            levelTag: typeof saved.levelTag === "boolean" ? saved.levelTag : base.levelTag,
             topBar: typeof saved.topBar === "boolean" ? saved.topBar : base.topBar,
         };
 
@@ -802,14 +811,28 @@ export default class OutlineTitleBeautify extends Plugin {
             }),
         });
 
-        // ⑤ 重置
+        // ⑤ 显示标题级别标记
+        addItem({
+            title: "显示标题级别",
+            description: "开启后，正文标题文字前会标出 [H1]–[H6]，不用把光标移到标题上也能看清层级。"
+                + "标记沿用标题自己的颜色、字体和字重，只是字号略小；与章节序号可以同时开启，"
+                + "形如「[H2] 2.1 标题」。仅正文区域显示，侧边大纲不显示；"
+                + "标记只是显示效果，不会写进笔记原文。",
+            actionElement: this.buildSwitch(() => this.config.levelTag, (value) => {
+                this.config.levelTag = value;
+                this.applyStyle();
+                void this.persist();
+            }),
+        });
+
+        // ⑥ 重置
         const reset = document.createElement("button");
         reset.className = "b3-button b3-button--outline fn__size200";
         reset.textContent = "重置全部设置";
         reset.addEventListener("click", () => this.resetAll());
         addItem({
             title: "重置全部设置",
-            description: "恢复默认：两套标题样式全部跟随主题，关闭章节序号，保留顶栏按钮",
+            description: "恢复默认：两套标题样式全部跟随主题，关闭章节序号与标题级别标记，保留顶栏按钮",
             actionElement: reset,
         });
 
@@ -932,7 +955,9 @@ export default class OutlineTitleBeautify extends Plugin {
             parts.push(this.buildHeadingRules(this.config.body, "body"));
             parts.push(this.buildHeadingRules(this.config.body, "outline"));
         }
+        // 级别标记是独立元素（插在标题文字前），序号依旧是伪元素，两者互不占用同一个 ::before
         parts.push(this.buildNumberRules());
+        parts.push(this.buildLevelRules());
         return parts.filter(Boolean).join("\n\n");
     }
 
@@ -1007,10 +1032,17 @@ export default class OutlineTitleBeautify extends Plugin {
             return "";
         }
         const pseudo = number.position === "after" ? "::after" : "::before";
-        const content = `content: attr(${NUM_ATTR}) "\\00a0";`;
+        // 序号放在前面、且级别标记也开着时：合成一条 ::before，顺序是「序号 (H3) 」
+        // 用序号自己的字号颜色，序号一个像素都不会变；不再另起规则抢同一个伪元素
+        const mergeTag = this.config.levelTag && number.position === "before";
+        const bodyContent = mergeTag
+            ? `content: attr(${NUM_ATTR}) "\\00a0" "(" attr(${LVL_ATTR}) ")" "\\00a0";`
+            : `content: attr(${NUM_ATTR}) "\\00a0";`;
+        // 大纲区域永远只显示序号，级别标记只在正文出现
+        const outlineContent = `content: attr(${NUM_ATTR}) "\\00a0";`;
 
         // 正文区域、大纲区域各自一套颜色/字号，留空即跟随同级标题
-        const bodyDeclarations: string[] = [content];
+        const bodyDeclarations: string[] = [bodyContent];
         if (number.color) {
             bodyDeclarations.push(`color: ${number.color} !important;`);
         }
@@ -1019,7 +1051,7 @@ export default class OutlineTitleBeautify extends Plugin {
             bodyDeclarations.push(`font-size: ${bodySize} !important;`);
         }
 
-        const outlineDeclarations: string[] = [content];
+        const outlineDeclarations: string[] = [outlineContent];
         if (number.outlineColor) {
             outlineDeclarations.push(`color: ${number.outlineColor} !important;`);
         }
@@ -1037,6 +1069,24 @@ export default class OutlineTitleBeautify extends Plugin {
             + `${outlineSelector} {\n  ${outlineDeclarations.join("\n  ")}\n}`;
     }
 
+    /**
+     * 标题级别标记 (H1)–(H6)，用标题可编辑层自己的 ::before 渲染，纯 CSS 生成：
+     * 不插入任何真实节点，所以不会被思源搬进正文、不会越积越多，也写不进笔记。
+     * 两种情况：
+     * 1) 序号放在前面时，与序号合并成一条规则（序号在前、标记在后），这里不再声明，避免抢同一个 ::before；
+     * 2) 其余情况（序号关掉、或序号放在后面）标记自己占 ::before，字号比标题小一号。
+     */
+    private buildLevelRules(): string {
+        if (!this.config.levelTag) {
+            return "";
+        }
+        if (this.config.number.enabled && this.config.number.position === "before") {
+            return "";
+        }
+        const selector = `div.protyle-wysiwyg div[data-type="NodeHeading"] > [contenteditable][${LVL_ATTR}]::before`;
+        return `${selector} {\n  content: "(" attr(${LVL_ATTR}) ")" "\\00a0";\n  font-size: 0.85em !important;\n}`;
+    }
+
     private applyStyle() {
         if (!this.styleEl || !this.styleEl.isConnected) {
             this.styleEl = document.createElement("style");
@@ -1046,7 +1096,14 @@ export default class OutlineTitleBeautify extends Plugin {
         // 面板样式常驻；标题样式与序号样式随总开关变化
         this.styleEl.textContent = PANEL_CSS + (this.config.enabled ? this.buildCss() : "");
 
-        if (!this.config.enabled || !this.config.number.enabled) {
+        if (!this.config.enabled) {
+            this.clearNumbers();
+            this.clearLevelTags();
+            return;
+        }
+        // 级别标记是同步的纯属性写入，很便宜，直接落；序号才需要异步算
+        this.applyLevelTags();
+        if (!this.config.number.enabled) {
             this.clearNumbers();
             return;
         }
@@ -1062,8 +1119,13 @@ export default class OutlineTitleBeautify extends Plugin {
 
     // ── 章节序号 ──────────────────────────────────────────────
 
+    /** 序号或级别标记任一开启，才需要跟着文档变化刷新 */
+    private marksActive(): boolean {
+        return this.config.enabled && (this.config.number.enabled || this.config.levelTag);
+    }
+
     private onDocChanged = () => {
-        if (!this.config.enabled || !this.config.number.enabled) {
+        if (!this.marksActive()) {
             return;
         }
         this.requestNumbers();
@@ -1078,7 +1140,7 @@ export default class OutlineTitleBeautify extends Plugin {
     };
 
     private onWsMain = (event: any) => {
-        if (!this.config.enabled || !this.config.number.enabled) {
+        if (!this.marksActive()) {
             return;
         }
         const cmd = event?.detail?.cmd as string | undefined;
@@ -1105,7 +1167,7 @@ export default class OutlineTitleBeautify extends Plugin {
             return;
         }
         this.observer = new MutationObserver((records) => {
-            if (this.applyingNumbers || !this.config.enabled || !this.config.number.enabled) {
+            if (this.applyingNumbers || !this.marksActive()) {
                 return;
             }
             const needRefresh = records.some((record) => {
@@ -1153,7 +1215,13 @@ export default class OutlineTitleBeautify extends Plugin {
     }
 
     private refreshNumbers() {
-        if (!this.config.enabled || !this.config.number.enabled) {
+        if (!this.config.enabled) {
+            this.clearNumbers();
+            this.clearLevelTags();
+            return;
+        }
+        this.applyLevelTags();
+        if (!this.config.number.enabled) {
             this.clearNumbers();
             return;
         }
@@ -1397,6 +1465,70 @@ export default class OutlineTitleBeautify extends Plugin {
     private clearNumbers() {
         document.querySelectorAll<HTMLElement>(`[${NUM_ATTR}]`).forEach((element) => {
             element.removeAttribute(NUM_ATTR);
+        });
+    }
+
+    // ── 标题级别标记 ──────────────────────────────────────────
+
+    /**
+     * 只往标题可编辑层写 data-otb-lv="H3"，标记文字由 CSS ::before 生成。
+     * 纯属性写入、幂等，反复刷新也只有一份；不插入真实节点，
+     * 所以既不会被思源搬进正文、也不会被当成内容存进笔记。
+     * 侧边大纲不处理，表格单元格里的标题跳过。
+     */
+    private applyLevelTags() {
+        const enabled = this.config.enabled && this.config.levelTag;
+        this.applyingNumbers = true;
+        try {
+            // 清掉早期版本插进去的真实节点，防止历史残留继续堆着
+            this.purgeLevelTagNodes();
+            const blocks = document.querySelectorAll<HTMLElement>(
+                'div.protyle-wysiwyg div[data-type="NodeHeading"]',
+            );
+            blocks.forEach((block) => {
+                // 上一版把标记属性写在标题块上，这里一并清掉，避免旧属性残留
+                if (block.hasAttribute(LVL_ATTR)) {
+                    block.removeAttribute(LVL_ATTR);
+                }
+                const editable = Array.from(block.children).find((child) =>
+                    (child as HTMLElement).hasAttribute("contenteditable")
+                ) as HTMLElement | undefined;
+                if (!editable) {
+                    return;
+                }
+                const label = (block.getAttribute("data-subtype") ?? "").toUpperCase();
+                const skip = !enabled
+                    || !/^H[1-6]$/.test(label)
+                    || !!block.closest(".table__cell, .table__cell-rich");
+                if (skip) {
+                    if (editable.hasAttribute(LVL_ATTR)) {
+                        editable.removeAttribute(LVL_ATTR);
+                    }
+                    return;
+                }
+                if (editable.getAttribute(LVL_ATTR) !== label) {
+                    editable.setAttribute(LVL_ATTR, label);
+                }
+            });
+            if (!enabled) {
+                document.querySelectorAll<HTMLElement>(`[${LVL_ATTR}]`).forEach((element) => {
+                    element.removeAttribute(LVL_ATTR);
+                });
+            }
+        } finally {
+            this.applyingNumbers = false;
+        }
+    }
+
+    /** 删除 1.3.x 试过的 span 方案留下的节点（可能被思源搬进了 contenteditable） */
+    private purgeLevelTagNodes() {
+        document.querySelectorAll<HTMLElement>(`.${LVL_CLASS}`).forEach((node) => node.remove());
+    }
+
+    private clearLevelTags() {
+        this.purgeLevelTagNodes();
+        document.querySelectorAll<HTMLElement>(`[${LVL_ATTR}]`).forEach((block) => {
+            block.removeAttribute(LVL_ATTR);
         });
     }
 }

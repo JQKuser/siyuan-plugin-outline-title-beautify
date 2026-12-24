@@ -1,6 +1,6 @@
 {
   "name": "siyuan-plugin-outline-title-beautify",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "description": "Make heading size, color and weight yours in the editor and in the sidebar outline, with section numbers that always match on both sides, plus a top-bar settings shortcut",
   "scripts": {
     "dev": "run-p dev:kernel dev:app",

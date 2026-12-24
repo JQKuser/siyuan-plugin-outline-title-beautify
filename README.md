@@ -28,14 +28,22 @@ A radio group at the top of the settings panel picks the active mode; the other 
 - The number color and size are split into "editor area" and "outline area" as well; leave them empty to follow the matching heading.
 - Numbers are display-only: nothing is written into your note, and copying or exporting is unaffected.
 
-### 3. Top-bar shortcut
+### 3. Heading level tag (separate switch)
+
+- When on, each heading in the editor is prefixed with `(H1)`–`(H6)`, so you can tell the level without clicking into the heading.
+- The tag inherits the heading's own color, font and weight and is one size smaller, so it follows your heading style.
+- Works together with section numbers: `(H2) 2.1 Heading text`.
+- Editor only — the sidebar outline gets no tag.
+- Display-only as well: nothing is written into your note, copying and exporting stay clean.
+
+### 4. Top-bar shortcut
 
 - Adds a button in the top-right corner that **opens this plugin's settings directly**, no need to dig through Settings → Plugins.
 - Right-click it for: open settings / temporarily disable styles / reset all settings.
 - The icon dims when the master switch is off.
 - Not shown on mobile or in SiYuan's standalone settings window.
 
-### 4. Misc
+### 5. Misc
 
 - Master switch restores the theme's original look in one click.
 - One-click reset of all settings.
