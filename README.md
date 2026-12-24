@@ -4,6 +4,12 @@ A SiYuan plugin that styles **headings in the editor** and **items in the outlin
 
 It only changes how things look — it never modifies your notes, block data or Markdown source.
 
+> 🎨 **More color themes · share your own · discussion (Chinese community thread)**
+> 👉 https://ld246.com/article/1798129766255
+>
+> Use **Copy color theme** in the panel to export your heading colors and sizes as a JSON snippet and post it in the thread;
+> paste someone else's snippet back into the panel to apply it in one click.
+
 ## Features
 
 ### 1. Heading style — two exclusive modes
@@ -43,7 +49,15 @@ A radio group at the top of the settings panel picks the active mode; the other 
 - The icon dims when the master switch is off.
 - Not shown on mobile or in SiYuan's standalone settings window.
 
-### 5. Misc
+### 5. Share color themes (JSON copy / paste)
+
+- **Copy color theme** exports the colors and sizes of every heading level — editor size, outline size, outline color, and the section number colors and sizes — as a JSON snippet.
+- **Paste / edit config** takes a JSON snippet, validates it, then asks you to confirm before applying.
+- A theme package only touches **colors and sizes**. It never changes your weights or switches (section numbers, outline, top-bar), so applying someone's colors cannot silently flip your settings.
+- Switches such as `outline.enabled` are untouched: if it is off, the colors are stored but not rendered, and they show up as soon as you turn it on yourself — no need to paste again.
+- Bad input never applies: invalid JSON, wrong colors (`#rrggbb`; shorthand like `#f80` is expanded for you), sizes outside 6–120, or booleans written as strings are all rejected as a whole, with a hint, leaving your settings intact.
+
+### 6. Misc
 
 - Master switch restores the theme's original look in one click.
 - One-click reset of all settings.
@@ -55,6 +69,7 @@ A radio group at the top of the settings panel picks the active mode; the other 
 2. Open a document with headings and show the outline panel;
 3. Click the top-bar button (or Settings → Plugins → Heading & Outline Beautify → gear);
 4. Pick a mode, adjust size / color / weight, then enable "Section numbers" if you want numbering.
+5. To switch to a ready-made theme, paste the JSON from the community thread into **Paste / edit config**.
 
 ## FAQ
 

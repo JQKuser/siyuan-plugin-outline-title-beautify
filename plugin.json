@@ -1,6 +1,6 @@
 {
   "name": "siyuan-plugin-outline-title-beautify",
-  "version": "1.3.3",
+  "version": "1.4.0",
   "minAppVersion": "3.9.0",
   "author": "JQKuser",
   "url": "https://github.com/JQKuser/siyuan-plugin-outline-title-beautify",
@@ -9,8 +9,8 @@
     "zh_CN": "标题与大纲美化"
   },
   "description": {
-    "default": "Make headings yours: set color, weight and size for headings in both the editor and the sidebar outline. Size is adjusted separately for the editor area and the outline area, while color and weight stay the same on both sides. Apply one style to every level, or fine-tune H1–H6 one by one. Optional section numbers (1 / 1.1 / 1.1.1) always match between editor and outline, with their own color and size for each area. An optional level tag marks each heading as (H1)–(H6) so the level is obvious at a glance. A top-bar button opens the settings directly.",
-    "zh_CN": "正文和侧边大纲的标题都能自己定：字号分「正文区域」「大纲区域」各调各的，颜色和粗细两边保持一致；可整套统一配色，也可 H1–H6 逐级精调。可自动加 1 / 1.1 / 1.1.1 章节序号，正文与大纲共用同一份编号，序号的颜色和字号也分两区域设置。还能在正文标题前标出 (H1)–(H6) 级别，一眼看清层级。右上角一键打开设置。"
+    "default": "Make headings yours: set color, weight and size for headings in both the editor and the sidebar outline. Size is adjusted separately for the editor area and the outline area, while color and weight stay the same on both sides. Apply one style to every level, or fine-tune H1–H6 one by one. Optional section numbers (1 / 1.1 / 1.1.1) always match between editor and outline, with their own color and size for each area. An optional level tag marks each heading as (H1)–(H6) so the level is obvious at a glance. Copy your whole color theme as a JSON snippet, or paste one shared by others and apply it in a single click. A top-bar button opens the settings directly. More ready-made themes and community submissions: https://ld246.com/article/1798129766255",
+    "zh_CN": "正文和侧边大纲的标题都能自己定：字号分「正文区域」「大纲区域」各调各的，颜色和粗细两边保持一致；可整套统一配色，也可 H1–H6 逐级精调。可自动加 1 / 1.1 / 1.1.1 章节序号，正文与大纲共用同一份编号，序号的颜色和字号也分两区域设置。还能在正文标题前标出 (H1)–(H6) 级别，一眼看清层级。配好的一套可以导出成 JSON 分享给别人，别人分享的配色也能一键粘贴套用。右上角一键打开设置。更多现成配色与大家的投稿：https://ld246.com/article/1798129766255"
   },
   "readme": {
     "default": "README.md",

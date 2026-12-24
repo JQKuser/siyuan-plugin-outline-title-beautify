@@ -7,11 +7,15 @@ const LEVELS: TLevel[] = ["h1", "h2", "h3", "h4", "h5", "h6"];
 
 const WEIGHT_OPTIONS: Array<[string, string]> = [
     ["", "跟随主题"],
+    ["100", "100 极细"],
+    ["200", "200 细"],
+    ["300", "300 较细"],
     ["400", "400 常规"],
     ["500", "500 中等"],
     ["600", "600 半粗"],
     ["700", "700 粗体"],
     ["800", "800 特粗"],
+    ["900", "900 极粗"],
 ];
 
 const STORAGE_NAME = "settings.json";
@@ -59,6 +63,21 @@ const PANEL_CSS = `
 .otb-off { opacity: .32; filter: saturate(.3); pointer-events: none; }
 .otb-inline { display: flex; align-items: center; gap: 6px; }
 .otb-tb-off { opacity: .45; }
+.otb-share-status { font-size: 11px; opacity: .7; }
+.otb-share-status--bad { color: var(--b3-theme-error, #d23f31); opacity: 1; }
+.otb-json-mask { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center;
+  justify-content: center; background: rgba(0, 0, 0, .45); }
+.otb-json-box { display: flex; flex-direction: column; gap: 8px; width: min(680px, 92vw);
+  padding: 14px; border: 1px solid var(--b3-border-color); border-radius: 8px;
+  background: var(--b3-theme-background); box-shadow: 0 10px 32px rgba(0, 0, 0, .3); }
+.otb-json-title { font-size: 13px; font-weight: 600; }
+.otb-json-hint { font-size: 11px; line-height: 1.55; opacity: .65; }
+.otb-json-area { width: 100%; height: 300px; padding: 8px; resize: vertical; font-size: 12px;
+  line-height: 1.5; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--b3-theme-on-surface); background: var(--b3-theme-surface);
+  border: 1px solid var(--b3-border-color); border-radius: 4px; box-sizing: border-box; }
+.otb-json-msg { min-height: 16px; font-size: 12px; color: var(--b3-theme-error, #d23f31); }
+.otb-json-actions { display: flex; justify-content: flex-end; gap: 8px; }
 `;
 
 interface IHeadingStyle {
@@ -201,6 +220,84 @@ const normalizeSize = (value: string): string => {
         return text;
     }
     return "";
+};
+
+// ── 配置分享（JSON 复制 / 粘贴校验）──────────────────────────
+/** 分享配置的格式版本；将来字段变动时递增，旧版插件会拒绝更高的版本 */
+const SHARE_SCHEMA = 1;
+const COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+const SIZE_RE = /^\d{1,3}(\.\d+)?$/;
+const WEIGHT_RE = /^[1-9]00$/;
+
+const isPlainObject = (value: any): boolean =>
+    !!value && typeof value === "object" && !Array.isArray(value);
+
+/** 校验颜色：留空 = 跟随主题，返回 ""；合法则统一成 6 位小写 #rrggbb；否则 null */
+const pickColor = (value: any): string | null => {
+    if (typeof value !== "string") {
+        return null;
+    }
+    const text = value.trim();
+    if (!text) {
+        return "";
+    }
+    if (!COLOR_RE.test(text)) {
+        return null;
+    }
+    // #abc → #aabbcc：面板取色框只认 6 位，统一展开后预览和实际样式才一致
+    const lower = text.toLowerCase();
+    if (lower.length === 4) {
+        return `#${lower[1]}${lower[1]}${lower[2]}${lower[2]}${lower[3]}${lower[3]}`;
+    }
+    return lower;
+};
+
+/** 校验字号：留空 ok，否则必须是 6~120 之间的数字（不带单位），返回纯数字串 */
+const pickSize = (value: any): string | null | undefined => {
+    if (value === undefined) {
+        return undefined;
+    }
+    if (typeof value !== "string") {
+        return null;
+    }
+    const text = value.trim();
+    if (!text) {
+        return "";
+    }
+    if (!SIZE_RE.test(text)) {
+        return null;
+    }
+    const num = Number(text);
+    if (!Number.isFinite(num) || num < 6 || num > 120) {
+        return null;
+    }
+    return text;
+};
+
+/** 校验字重：留空 ok，否则 100~900 的整百数，返回字符串 */
+const pickWeight = (value: any): string | null | undefined => {
+    if (value === undefined) {
+        return undefined;
+    }
+    const text = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : null;
+    if (text === null) {
+        return null;
+    }
+    if (!text) {
+        return "";
+    }
+    return WEIGHT_RE.test(text) ? text : null;
+};
+
+type TShareResult = {
+    ok: boolean;
+    /** 校验失败时的中文提示 */
+    message?: string;
+    /** 校验通过但和当前配置一模一样 */
+    unchanged?: boolean;
+    /** 校验通过后的新配置 */
+    config?: IPluginConfig;
+    mode?: "full" | "colors";
 };
 
 export default class OutlineTitleBeautify extends Plugin {
@@ -584,6 +681,7 @@ export default class OutlineTitleBeautify extends Plugin {
         input.value = this.config.number.separator;
         input.addEventListener("change", () => {
             this.config.number.separator = input.value.trim() || ".";
+            // persist 内部会 applyStyle，进而重算序号，改完分隔符立即生效
             void this.persist();
         });
         this.refreshers.push(() => {
@@ -671,6 +769,467 @@ export default class OutlineTitleBeautify extends Plugin {
         label.className = "otb-name";
         label.textContent = text;
         return label;
+    }
+
+    // ── 配置分享：复制 / 粘贴 JSON ────────────────────────────
+
+    /** 按当前配置生成可分享的 JSON：full = 全部设置，colors = 只有颜色 */
+    private buildShareJson(mode: "full" | "colors"): string {
+        const config = this.config;
+        const headings: Record<string, any> = {};
+        LEVELS.forEach((level) => {
+            const style = config.body[level];
+            if (!style) {
+                return;
+            }
+            if (mode === "colors") {
+                // 配色包的范围：颜色 + 字号（正文区域 / 大纲区域），不带任何开关
+                const item: any = {};
+                if (style.color) {
+                    item.color = style.color;
+                }
+                if (style.size) {
+                    item.size = style.size;
+                }
+                if (style.outlineSize) {
+                    item.outlineSize = style.outlineSize;
+                }
+                if (Object.keys(item).length > 0) {
+                    headings[level] = item;
+                }
+                return;
+            }
+            headings[level] = {
+                size: style.size,
+                outlineSize: style.outlineSize,
+                color: style.color,
+                weight: style.weight,
+            };
+        });
+
+        if (mode === "colors") {
+            const payload: any = {schema: SHARE_SCHEMA, type: "colors", headings};
+            if (config.outlineGlobal.color) {
+                payload.outline = {color: config.outlineGlobal.color};
+            }
+            const number: any = {};
+            if (config.number.color) {
+                number.color = config.number.color;
+            }
+            if (config.number.size) {
+                number.size = config.number.size;
+            }
+            if (config.number.outlineColor) {
+                number.outlineColor = config.number.outlineColor;
+            }
+            if (config.number.outlineSize) {
+                number.outlineSize = config.number.outlineSize;
+            }
+            if (Object.keys(number).length > 0) {
+                payload.number = number;
+            }
+            return JSON.stringify(payload, null, 2);
+        }
+
+        return JSON.stringify({
+            schema: SHARE_SCHEMA,
+            type: "full",
+            headings,
+            outline: {...config.outlineGlobal},
+            number: {...config.number},
+            levelTag: config.levelTag,
+            topBar: config.topBar,
+        }, null, 2);
+    }
+
+    /**
+     * 解析并校验粘贴进来的 JSON，全部通过才返回新配置；
+     * 任何一处不合法都整体拒绝（不做半套生效），保证不会把面板改成四不像。
+     */
+    private parseShareJson(text: string): TShareResult {
+        let data: any;
+        try {
+            data = JSON.parse(text);
+        } catch (error) {
+            return {ok: false, message: "JSON 格式有误：括号、引号或逗号不完整，请检查后重试。"};
+        }
+        if (!isPlainObject(data)) {
+            return {ok: false, message: "内容必须是一个 JSON 对象（以 { 开头、以 } 结尾）。"};
+        }
+
+        if (data.schema !== undefined) {
+            const raw = typeof data.schema === "number" ? data.schema : parseInt(String(data.schema).split("/").pop() ?? "", 10);
+            if (!Number.isFinite(raw)) {
+                return {ok: false, message: "无法识别配置版本（schema 字段）。"};
+            }
+            if (raw > SHARE_SCHEMA) {
+                return {ok: false, message: `这份配置来自更新的插件版本（schema ${raw}），当前版本用不了。`};
+            }
+        }
+
+        let type = data.type;
+        if (type === undefined) {
+            type = "full";
+        }
+        if (type !== "full" && type !== "colors") {
+            return {ok: false, message: `不认识的配置类型「${String(type)}」，只支持 full 或 colors。`};
+        }
+
+        // 常见写错字段名的照应提示：不然后面所有字段都被忽略，还会误报“已应用”
+        if (data.heading !== undefined && data.headings === undefined) {
+            return {ok: false, message: "标题各级的字段名是 headings（复数），不是 heading。写法：\"headings\": {\"h1\": {\"color\": \"#333333\"}}。"};
+        }
+        if (data.serial !== undefined && data.number === undefined) {
+            return {ok: false, message: "章节序号的字段名是 number，不是 serial。写法：\"number\": {\"enabled\": true}。"};
+        }
+        if (data.showLevelTag !== undefined && data.levelTag === undefined) {
+            return {ok: false, message: "标题级别标记的字段名是 levelTag（布尔值，写在最外层），不是 showLevelTag。"};
+        }
+        if (data.schemaVersion !== undefined && data.schema === undefined) {
+            return {ok: false, message: "版本字段名是 schema（值为 1），不是 schemaVersion。"};
+        }
+
+        const next = cloneConfig(this.config);
+
+        // 标题各级
+        if (data.headings !== undefined) {
+            if (!isPlainObject(data.headings)) {
+                return {ok: false, message: "headings 必须是一个对象，例如 { \"h1\": { ... } }。"};
+            }
+            for (const level of LEVELS) {
+                const raw = data.headings[level];
+                if (raw === undefined) {
+                    continue;
+                }
+                if (!isPlainObject(raw)) {
+                    return {ok: false, message: `headings.${level} 必须是一个对象。`};
+                }
+                const style = next.body[level];
+                if (raw.color !== undefined) {
+                    const color = pickColor(raw.color);
+                    if (color === null) {
+                        return {ok: false, message: `headings.${level}.color 不是合法颜色（要写成 #rrggbb）。`};
+                    }
+                    style.color = color;
+                }
+                if (raw.size !== undefined) {
+                    const size = pickSize(raw.size);
+                    if (size === null || size === undefined) {
+                        return {ok: false, message: `headings.${level}.size 必须是 6~120 的数字（不带 px）。`};
+                    }
+                    style.size = size;
+                }
+                if (raw.outlineSize !== undefined) {
+                    const size = pickSize(raw.outlineSize);
+                    if (size === null || size === undefined) {
+                        return {ok: false, message: `headings.${level}.outlineSize 必须是 6~120 的数字（不带 px）。`};
+                    }
+                    style.outlineSize = size;
+                }
+                // 配色包只到字号为止：字重、开关一律不认
+                if (type === "colors") {
+                    continue;
+                }
+                if (raw.weight !== undefined) {
+                    const weight = pickWeight(raw.weight);
+                    if (weight === null || weight === undefined) {
+                        return {ok: false, message: `headings.${level}.weight 只能是 100~900 的整百数，或留空。`};
+                    }
+                    style.weight = weight;
+                }
+            }
+        }
+
+        // 大纲全局单色
+        if (data.outline !== undefined) {
+            if (!isPlainObject(data.outline)) {
+                return {ok: false, message: "outline 必须是一个对象。"};
+            }
+            if (data.outline.color !== undefined) {
+                const color = pickColor(data.outline.color);
+                if (color === null) {
+                    return {ok: false, message: "outline.color 不是合法颜色（要写成 #rrggbb）。"};
+                }
+                next.outlineGlobal.color = color;
+            }
+            if (type === "full") {
+                if (data.outline.enabled !== undefined) {
+                    if (typeof data.outline.enabled !== "boolean") {
+                        return {ok: false, message: "outline.enabled 只能是 true 或 false。"};
+                    }
+                    next.outlineGlobal.enabled = data.outline.enabled;
+                }
+                if (data.outline.onlyH12 !== undefined) {
+                    if (typeof data.outline.onlyH12 !== "boolean") {
+                        return {ok: false, message: "outline.onlyH12 只能是 true 或 false。"};
+                    }
+                    next.outlineGlobal.onlyH12 = data.outline.onlyH12;
+                }
+                if (data.outline.weight !== undefined) {
+                    const weight = pickWeight(data.outline.weight);
+                    if (weight === null || weight === undefined) {
+                        return {ok: false, message: "outline.weight 只能是 100~900 的整百数，或留空。"};
+                    }
+                    next.outlineGlobal.weight = weight;
+                }
+            }
+        }
+
+        // 章节序号
+        if (data.number !== undefined) {
+            if (!isPlainObject(data.number)) {
+                return {ok: false, message: "number 必须是一个对象。"};
+            }
+            const number = data.number;
+            for (const key of ["color", "outlineColor"]) {
+                if (number[key] !== undefined) {
+                    const color = pickColor(number[key]);
+                    if (color === null) {
+                        return {ok: false, message: `number.${key} 不是合法颜色（要写成 #rrggbb）。`};
+                    }
+                    (next.number as any)[key] = color;
+                }
+            }
+            if (type === "full") {
+                if (number.enabled !== undefined) {
+                    if (typeof number.enabled !== "boolean") {
+                        return {ok: false, message: "number.enabled 只能是 true 或 false。"};
+                    }
+                    next.number.enabled = number.enabled;
+                }
+                if (number.position !== undefined) {
+                    if (number.position !== "before" && number.position !== "after") {
+                        return {ok: false, message: "number.position 只能是 before 或 after。"};
+                    }
+                    next.number.position = number.position;
+                }
+                if (number.separator !== undefined) {
+                    if (typeof number.separator !== "string" || !number.separator.trim() || number.separator.length > 4) {
+                        return {ok: false, message: "number.separator 请填 1~4 个字符，例如 . 或 -。"};
+                    }
+                    next.number.separator = number.separator.trim();
+                }
+            }
+            // 序号字号属于「颜色 + 字号」的配色范围，两种包都认
+            for (const key of ["size", "outlineSize"]) {
+                if (number[key] !== undefined) {
+                    const size = pickSize(number[key]);
+                    if (size === null || size === undefined) {
+                        return {ok: false, message: `number.${key} 必须是 6~120 的数字（不带 px），或留空。`};
+                    }
+                    (next.number as any)[key] = size;
+                }
+            }
+        }
+
+        if (type === "full") {
+            for (const key of ["enabled", "levelTag", "topBar"]) {
+                if (data[key] !== undefined) {
+                    if (typeof data[key] !== "boolean") {
+                        return {ok: false, message: `${key} 只能是 true 或 false。`};
+                    }
+                    (next as any)[key] = data[key];
+                }
+            }
+            if (data.mode !== undefined) {
+                if (data.mode !== "batch" && data.mode !== "level") {
+                    return {ok: false, message: "mode 只能是 batch 或 level。"};
+                }
+                next.mode = data.mode;
+            }
+        }
+
+        // 一个字段都没认出来（比如键名全写错）时不能假装成功，否则用户以为改了其实没动
+        const changed = JSON.stringify(next) !== JSON.stringify(this.config);
+        if (!changed) {
+            return {
+                ok: false,
+                unchanged: true,
+                message: "这份内容和当前设置完全一样，没有任何字段被改动。"
+                    + "如果确实不一样，检查字段名：标题各级是 headings.h1.color，大纲全局是 outline.color，"
+                    + "章节序号是 number.color / number.outlineColor。",
+            };
+        }
+
+        return {ok: true, config: next, mode: type};
+    }
+
+    /** 把校验通过的配置落到面板与页面上 */
+    private applySharedConfig(next: IPluginConfig) {
+        this.assignConfig(next);
+        this.refreshers.forEach((refresh) => refresh());
+        this.applyVisibility();
+        this.applyStyle();
+        this.syncTopBar();
+        this.updateTopBarState();
+        void this.persist();
+    }
+
+    /** 复制到剪贴板，失败时退回选中文本的方式 */
+    private async copyText(text: string): Promise<boolean> {
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(text);
+                return true;
+            }
+        } catch (error) {
+            console.warn("outline-title-beautify: 写剪贴板失败，改用兜底方式", error);
+        }
+        try {
+            const area = document.createElement("textarea");
+            area.value = text;
+            area.style.position = "fixed";
+            area.style.opacity = "0";
+            document.body.appendChild(area);
+            area.select();
+            const ok = document.execCommand("copy");
+            area.remove();
+            return ok;
+        } catch (error) {
+            return false;
+        }
+    }
+
+    private buildShareContainer(): HTMLElement {
+        const line = document.createElement("div");
+        line.className = "otb-line";
+        const status = document.createElement("span");
+        status.className = "otb-share-status";
+
+        const say = (text: string, bad = false) => {
+            status.textContent = text;
+            status.classList.toggle("otb-share-status--bad", bad);
+            window.setTimeout(() => {
+                if (status.textContent === text) {
+                    status.textContent = "";
+                }
+            }, 4000);
+        };
+
+        const copyFull = document.createElement("button");
+        copyFull.className = "b3-button b3-button--outline fn__size200";
+        copyFull.textContent = "复制完整配置";
+        copyFull.title = "复制全部设置（含字号、开关、颜色），适合换设备或备份";
+        copyFull.addEventListener("click", () => {
+            const text = this.buildShareJson("full");
+            void this.copyText(text).then((ok) => say(ok ? "完整配置已复制，可直接粘贴分享" : "复制失败，请手动选中文本", !ok));
+        });
+
+        const copyColors = document.createElement("button");
+        copyColors.className = "b3-button b3-button--outline fn__size200";
+        copyColors.textContent = "复制配色方案";
+        copyColors.title = "复制颜色与字号，别人导入时不会改掉他的开关，适合社区分享";
+        copyColors.addEventListener("click", () => {
+            const text = this.buildShareJson("colors");
+            void this.copyText(text).then((ok) => say(ok ? "配色方案已复制，可直接粘贴分享" : "复制失败，请手动选中文本", !ok));
+        });
+
+        const edit = document.createElement("button");
+        edit.className = "b3-button b3-button--outline fn__size200";
+        edit.textContent = "粘贴 / 编辑配置";
+        edit.title = "打开 JSON 编辑框：把别人的配置粘进来，或手动调整";
+        edit.addEventListener("click", () => {
+            this.openShareDialog(say);
+        });
+
+        // 「复制完整配置」暂时隐藏但保留实现，以后要用把下面这行的 display 去掉即可
+        copyFull.style.display = "none";
+
+        line.append(copyFull, copyColors, edit, status);
+        return line;
+    }
+
+    /** 弹窗：编辑 / 粘贴 JSON → 校验 → 二次确认 → 生效 */
+    private openShareDialog(say: (text: string, bad?: boolean) => void) {
+        const mask = document.createElement("div");
+        mask.className = "otb-json-mask";
+        const box = document.createElement("div");
+        box.className = "otb-json-box";
+
+        const title = document.createElement("div");
+        title.className = "otb-json-title";
+        title.textContent = "配置 JSON";
+
+        const hint = document.createElement("div");
+        hint.className = "otb-json-hint";
+        hint.textContent = "把别人分享的配色 JSON 整段粘贴进来，点「确定」会先检查格式，没问题再问你一次是否应用。"
+            + "会自动识别：配色方案只更新标题颜色与字号，其余设置保留；完整配置按包内写到的字段更新。";
+
+        const area = document.createElement("textarea");
+        area.className = "otb-json-area";
+        area.spellcheck = false;
+        area.placeholder = "在这里粘贴配色 JSON";
+        // 不预填现有配置：这个框只用于接收外来 JSON，想拿自己的配色用「复制配色方案」
+        area.value = "";
+
+        const msg = document.createElement("div");
+        msg.className = "otb-json-msg";
+
+        const actions = document.createElement("div");
+        actions.className = "otb-json-actions";
+
+        const close = () => {
+            mask.remove();
+        };
+
+        const cancel = document.createElement("button");
+        cancel.className = "b3-button b3-button--cancel fn__size200";
+        cancel.textContent = "取消";
+        cancel.addEventListener("click", close);
+
+        const confirmBtn = document.createElement("button");
+        confirmBtn.className = "b3-button b3-button--text fn__size200";
+        confirmBtn.textContent = "确定";
+        confirmBtn.addEventListener("click", () => {
+            if (!area.value.trim()) {
+                msg.textContent = "请先把配色 JSON 粘贴进来。";
+                area.focus();
+                return;
+            }
+            const result = this.parseShareJson(area.value);
+            if (!result.ok) {
+                msg.textContent = result.message ?? "这份配置无法使用。";
+                return;
+            }
+            msg.textContent = "";
+            const batchWarn = this.config.mode === "batch"
+                ? "\n\n注意：当前是「批量模式」，只作用侧边大纲；正文标题的颜色、字号要切到「单独层级」模式才看得到。"
+                : "";
+            const tip = "即将更新本次配置的数据，未涉及到的配置项不会改动，是否确认？" + batchWarn;
+            if (!window.confirm(tip)) {
+                return;
+            }
+            this.applySharedConfig(result.config as IPluginConfig);
+            close();
+            say(result.mode === "colors" ? "配色已应用" : "配置已应用");
+        });
+
+        actions.append(cancel, confirmBtn);
+        box.append(title, hint, area, msg, actions);
+        mask.appendChild(box);
+        mask.addEventListener("mousedown", (event) => {
+            event.stopPropagation();
+            if (event.target === mask) {
+                close();
+            }
+        });
+        // Esc 只关这个弹窗：stopPropagation 防止事件继续往上冒泡，把思源的设置窗口一起关掉
+        mask.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") {
+                event.stopPropagation();
+                event.preventDefault();
+                close();
+            }
+        });
+        area.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") {
+                event.stopPropagation();
+                close();
+            }
+        });
+        document.body.appendChild(mask);
+        area.focus();
+        area.setSelectionRange(0, 0);
     }
 
     /** 单独层级模式：每级一行，「正文区域」和「大纲区域」的字号分开填，颜色与字重两边共用 */
@@ -773,7 +1332,16 @@ export default class OutlineTitleBeautify extends Plugin {
             actionElement: titleBlock,
         });
 
-        // ③ 章节序号
+        // ③ 配色分享（跟配色放一起，紧跟标题样式）
+        addItem({
+            title: "配色分享（JSON）",
+            description: "复制成一段文字发给别人，或把别人给的粘进来套用。"
+                + "「复制配色方案」只含颜色，不会改掉对方的字号和开关；「复制完整配置」含全部设置。"
+                + "粘贴后自动识别是哪一种，格式不对整份拒绝，通过后再确认一次才生效。",
+            actionElement: this.buildShareContainer(),
+        });
+
+        // ④ 章节序号
         const numBlock = document.createElement("div");
         numBlock.className = "otb-groups";
         const numHead = document.createElement("div");
@@ -799,7 +1367,7 @@ export default class OutlineTitleBeautify extends Plugin {
             actionElement: numBlock,
         });
 
-        // ④ 顶栏快捷按钮
+        // ⑤ 顶栏快捷按钮
         addItem({
             title: "顶栏快捷按钮",
             description: "在思源右上角显示一个按钮，点击直接打开本插件的设置面板，不必再从插件列表进入。"
@@ -811,7 +1379,7 @@ export default class OutlineTitleBeautify extends Plugin {
             }),
         });
 
-        // ⑤ 显示标题级别标记
+        // ⑥ 显示标题级别标记
         addItem({
             title: "显示标题级别",
             description: "开启后，正文标题文字前会标出 [H1]–[H6]，不用把光标移到标题上也能看清层级。"
@@ -825,7 +1393,7 @@ export default class OutlineTitleBeautify extends Plugin {
             }),
         });
 
-        // ⑥ 重置
+        // ⑦ 重置
         const reset = document.createElement("button");
         reset.className = "b3-button b3-button--outline fn__size200";
         reset.textContent = "重置全部设置";
